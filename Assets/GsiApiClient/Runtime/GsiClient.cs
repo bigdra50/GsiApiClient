@@ -19,9 +19,12 @@ namespace GsiApiClient.Runtime
         /// </summary>
         /// <param name="latitude">緯度</param>
         /// <param name="longitude">経度</param>
+        /// <param name="cancellationToken">キャンセル用のトークン</param>
         /// <returns>住所</returns>
-        public async UniTask<(bool ok, Address value)> RequestLonLat2AddressAsync(double latitude, double longitude) =>
-            await _addressRequest.GetAsync(latitude, longitude);
-
+        public UniTask<(bool ok, Address value)> RequestLonLat2AddressAsync(
+            double latitude,
+            double longitude,
+            CancellationToken cancellationToken = default) =>
+            _addressRequest.GetAsync(latitude, longitude, cancellationToken);
     }
 }

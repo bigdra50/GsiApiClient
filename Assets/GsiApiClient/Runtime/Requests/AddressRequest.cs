@@ -1,5 +1,5 @@
 ﻿using System;
-using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net.Http;
 using System.Threading;
@@ -11,31 +11,33 @@ namespace GsiApiClient.Runtime.Requests
     internal class AddressRequest : RequestBase
     {
         private const string BaseUrl = "https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress";
-        private string _municdJson;
+
+        // HttpClient はリクエストごとに生成するとソケットを使い切る恐れがあるため共有する
+        private static readonly HttpClient Http = new();
+
         private AddressJsonData[] _municdData;
 
         internal async UniTask<(bool ok, Address value)> GetAsync(double latitude, double longitude, CancellationToken ct = default)
         {
             try
             {
-                using var http = new HttpClient();
-                var parameters = new Dictionary<string, string>
+                // 小数点がカンマになるロケールでも正しいURLになるよう、InvariantCulture で書式化する
+                var lat = latitude.ToString(CultureInfo.InvariantCulture);
+                var lon = longitude.ToString(CultureInfo.InvariantCulture);
+                var url = $"{BaseUrl}?lat={Uri.EscapeDataString(lat)}&lon={Uri.EscapeDataString(lon)}";
+
+                using var response = await Http.GetAsync(url, ct);
+                if (!response.IsSuccessStatusCode)
                 {
-                    { "lat", latitude.ToString() },
-                    { "lon", longitude.ToString() },
-                };
-                var paramAsString = await new FormUrlEncodedContent(parameters).ReadAsStringAsync();
-                var url = $"{BaseUrl}?{paramAsString}";
-                var response = await http.GetAsync(url, ct);
+                    return (false, default);
+                }
+
                 var json = await response.Content.ReadAsStringAsync();
                 var addressResults = JsonUtility.FromJson<ResponseRoot>(json).results;
                 var cityCode = addressResults.muniCd;
                 var lv01Nm = addressResults.lv01Nm;
-                if (string.IsNullOrEmpty(_municdJson))
-                {
-                    _municdJson = Resources.Load<TextAsset>("municd").ToString();
-                    _municdData = JsonUtility.FromJson<MunicdJson>(_municdJson).array;
-                }
+
+                _municdData ??= JsonUtility.FromJson<MunicdJson>(Resources.Load<TextAsset>("municd").text).array;
 
                 var addressData = _municdData.FirstOrDefault(x => cityCode == x.muniCd);
                 return (true, new Address
@@ -45,6 +47,11 @@ namespace GsiApiClient.Runtime.Requests
                     City = addressData.city,
                     Lv01Nm = lv01Nm
                 });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // 呼び出し側からのキャンセルは握りつぶさずに伝える
+                throw;
             }
             catch (Exception)
             {
