@@ -10,19 +10,24 @@ namespace GsiApiClient.Runtime.Requests
     {
         private readonly int _requestCapacity;
         private readonly int _requestInterval;
-        private int _requestCount = 0;
+        private int _requestCount;
 
-        protected RequestBase()
+        /// <summary>
+        /// リクエスト数の制限なし
+        /// </summary>
+        protected RequestBase() : this(0, 0)
         {
-            _requestCapacity = 0;
-            _requestInterval = 0; 
         }
 
+        /// <param name="requestCapacity">同時に数えるリクエストの上限。0以下なら制限しない</param>
+        /// <param name="requestInterval">1件のリクエストを上限の数から外すまでの秒数</param>
         protected RequestBase(int requestCapacity, int requestInterval)
         {
             _requestCapacity = requestCapacity;
             _requestInterval = requestInterval;
         }
+
+        private bool HasLimit => _requestCapacity > 0;
 
         protected async UniTask<(bool ok, string json)> RequestGetAsync(
             string url,
@@ -32,11 +37,18 @@ namespace GsiApiClient.Runtime.Requests
         {
             for (var i = 0; i <= retryLimit; i++)
             {
-                await UniTask.WaitUntil(() => _requestCount < _requestCapacity, cancellationToken: ct);
+                if (HasLimit)
+                {
+                    // 上限が0のときにここで永久に待ち続けないよう、制限があるときだけ待つ
+                    await UniTask.WaitUntil(() => _requestCount < _requestCapacity, cancellationToken: ct);
+                }
+
+                Interlocked.Increment(ref _requestCount);
                 try
                 {
-                    _requestCount++;
-                    var request = await UnityWebRequest.Get(url).SendWebRequest().WithCancellation(ct);
+                    // UnityWebRequest はネイティブのリソースを持つので必ず破棄する
+                    using var request = UnityWebRequest.Get(url);
+                    await request.SendWebRequest().WithCancellation(ct);
                     return (true, request.downloadHandler.text);
                 }
                 catch (UnityWebRequestException e)
@@ -49,26 +61,24 @@ namespace GsiApiClient.Runtime.Requests
                 }
                 finally
                 {
-                    IntervalTask();
+                    ReleaseAfterInterval();
                 }
             }
 
             return (false, null);
         }
 
-        private void IntervalTask(CancellationToken ct = default)
+        private void ReleaseAfterInterval()
         {
-            try
+            if (_requestInterval <= 0)
             {
-                UniTask.Delay(TimeSpan.FromSeconds(_requestInterval), cancellationToken: ct)
-                    .ContinueWith(() => _requestCount--)
-                    .Forget();
+                Interlocked.Decrement(ref _requestCount);
+                return;
             }
-            catch (OperationCanceledException)
-            {
-                Debug.Log("Interval Cancelled");
-                _requestCount--;
-            }
+
+            UniTask.Delay(TimeSpan.FromSeconds(_requestInterval), ignoreTimeScale: true)
+                .ContinueWith(() => Interlocked.Decrement(ref _requestCount))
+                .Forget();
         }
     }
 }
