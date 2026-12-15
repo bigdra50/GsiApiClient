@@ -5,6 +5,7 @@
 ### Security
 - RestSharp を 111.4.1 から 112.1.0 に更新 (ヘッダーの CRLF インジェクション対策)
 - System.Text.Json を 8.0.4 から 8.0.6 に更新
+- RestSharp の nuspec に書かれた System.Text.Json の最低バージョンを 8.0.6 に修正 (Dependabot の CVE-2024-43485 警告への対応)
 - 開発用の npm パッケージを更新し､ `npm audit` の指摘を 0 件に
 
 ### Changes
